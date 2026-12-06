@@ -1,0 +1,73 @@
+"""应用配置：全部从环境变量 / .env 读取，不在代码里硬编码任何密钥或地址。"""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """全局配置项。环境变量名不区分大小写。"""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "toy-retail-sales-agent"
+    debug: bool = False
+
+    # ---------- 大模型（阿里云百炼 OpenAI 兼容端点）----------
+    dashscope_api_key: str = ""
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    chat_model: str = "qwen-plus"
+    embedding_model: str = "text-embedding-v3"
+    embedding_dim: int = 1024
+
+    # ---------- 数据库 ----------
+    # 本地一律用 127.0.0.1：Windows 上 localhost 会先解析 IPv6(::1)，
+    # 而 compose 只绑 127.0.0.1，实测每次新建连接要卡 130 秒才回落。
+    database_url: str = (
+        "postgresql+psycopg://toy:***REDACTED***@127.0.0.1:55432/toy_retail"
+    )
+    # LangGraph 检查点用 psycopg 原生连接串（不带 +psycopg）
+    checkpoint_database_url: str = (
+        "postgresql://toy:***REDACTED***@127.0.0.1:55432/toy_retail"
+    )
+
+    # ---------- 向量库 ----------
+    # milvus：真实向量库；memory：CI 与单元测试（不依赖 Milvus 容器）
+    vector_store: str = "milvus"
+    milvus_uri: str = "http://127.0.0.1:19530"
+    milvus_collection: str = "toy_kb"
+
+    # ---------- 服务 ----------
+    app_host: str = "0.0.0.0"
+    app_port: int = 8000
+    # 成本护栏（对应需求 NFR-02）
+    agent_max_steps: int = 6
+    agent_max_tokens: int = 700
+    agent_temperature: float = 0.2
+    # 路由 Agent 兜底：规则无法判定时是否用一次小调用做意图分类
+    router_llm_fallback: bool = True
+    # 长期记忆：规则未命中时是否用一次 LLM 结构化抽取
+    memory_llm_extract: bool = True
+
+    # ---------- 成本核算（元 / 千 token，qwen-plus 参考单价）----------
+    price_in_per_1k: float = 0.0008
+    price_out_per_1k: float = 0.002
+
+    # ---------- 微调 ----------
+    # 实测：qwen-turbo-lora / qwen-plus 等商用模型名已不支持微调（400 或 403），
+    # 当前可微调的是开源基座（qwen3-8b、qwen2.5-7b-instruct）。
+    finetune_base_model: str = "qwen3-8b"
+    finetune_api_url: str = "https://dashscope.aliyuncs.com/api/v1/fine-tunes"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """返回单例配置（lru_cache 保证整个进程只解析一次 .env）。"""
+    return Settings()
+
+
+settings = get_settings()

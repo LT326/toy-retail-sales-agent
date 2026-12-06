@@ -1,0 +1,226 @@
+# ============================================================
+# 星橙玩具销售智能体 · CI
+# ------------------------------------------------------------
+# 复用 脚手架模板项目 模板项目的四道质量门禁（gitleaks / semgrep 离线规则 /
+# bandit / pip-audit），并把 Gitea Actions 的写法改造成 GitHub Actions：
+#   · 自建 runner + CI_TOKEN 检出  ->  actions/checkout
+#   · 模板 CI 镜像:3.12 预装镜像   ->  ubuntu-latest + setup-uv
+#   · 模板网络 网络内互通            ->  自建 docker network
+#
+# 阶段：
+#   quality-gate  密钥 / SAST / 依赖漏洞（快速失败，放最前）
+#   test          ruff + mypy(advisory) + alembic 迁移 + pytest（真实 PostgreSQL）
+#   frontend      vue-tsc 类型检查 + vite 构建
+#   docker-build  镜像构建 + 冒烟（仅 main 分支；不拉 Milvus，用内存向量库）
+# ============================================================
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality-gate:
+    name: 质量门禁（密钥 / SAST / 依赖漏洞）
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          # gitleaks 扫的是 git 历史，浅克隆会漏检
+          fetch-depth: 0
+
+      - name: 安装门禁工具
+        run: |
+          set -euo pipefail
+          pipx install semgrep bandit pip-audit
+          GITLEAKS_VERSION=8.21.2
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: 运行质量门禁
+        env:
+          SF_CI_STRICT: "1"
+        run: bash 门禁脚本
+
+  test:
+    name: 代码检查与测试
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: toy
+          POSTGRES_PASSWORD: ***REDACTED***
+          POSTGRES_DB: toy_retail
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # 统一用 127.0.0.1：localhost 会先解析 IPv6，容器端口只绑 IPv4
+      DATABASE_URL: postgresql+psycopg://toy:***REDACTED***@127.0.0.1:5432/toy_retail
+      CHECKPOINT_DATABASE_URL: postgresql://toy:***REDACTED***@127.0.0.1:5432/toy_retail
+      # CI 不拉 Milvus（三个容器、2GB 内存），向量检索走内存实现
+      VECTOR_STORE: memory
+      DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # uv.lock 里记的是 files.pythonhosted.org 的绝对地址，国内实测约 2KB/s，
+      # 而 UV_DEFAULT_INDEX 覆盖不了它，只能改工作区副本（仓库里的锁文件保持官方地址）
+      - name: 加速依赖源
+        run: |
+          sed -i 's|https://files.pythonhosted.org/packages/|https://repo.huaweicloud.com/repository/pypi/packages/|g' uv.lock
+          echo "已替换 $(grep -c 'repo.huaweicloud.com' uv.lock) 处下载地址"
+
+      - name: 安装依赖
+        run: |
+          uv sync --frozen
+          uv run --frozen python -V
+
+      - name: 代码风格检查（ruff）
+        run: uv run --frozen ruff check .
+
+      # 观察层不阻断：先记录类型错误分布，再决定是否升级为阻断项
+      - name: 静态类型检查（mypy · advisory 不阻断）
+        env:
+          UV_DEFAULT_INDEX: https://mirrors.huaweicloud.com/repository/pypi/simple/
+        run: |
+          set -uo pipefail
+          if uv run --frozen --with mypy==1.15.0 \
+               mypy --ignore-missing-imports --follow-imports=silent \
+                    --cache-dir=/tmp/mypy-cache --no-error-summary \
+                    app scripts > /tmp/mypy.out 2>&1; then
+            echo "  mypy advisory：0 个类型错误"
+          else
+            rc=$?
+            n=$(grep -c ' error:' /tmp/mypy.out || true)
+            echo "  mypy advisory：${n} 个类型错误（不阻断，exit=${rc}）"
+            tail -15 /tmp/mypy.out | sed 's/^/    /'
+          fi
+          exit 0
+
+      - name: 数据库迁移与种子数据
+        run: |
+          uv run --frozen alembic upgrade head
+          uv run --frozen python scripts/seed.py
+
+      - name: 运行测试（pytest）
+        run: uv run --frozen pytest -v
+
+  frontend:
+    name: 前端类型检查与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查与构建
+        run: npm run build
+
+  docker-build:
+    name: 镜像构建与冒烟
+    runs-on: ubuntu-latest
+    # 制品只从主干产出，避免特性分支每推一次就攒中间镜像
+    needs: [quality-gate, test, frontend]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 构建后端与前端镜像
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          docker build -t "toy-backend:${SHORT_SHA}" .
+          docker build -t "toy-frontend:${SHORT_SHA}" ./frontend
+          echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+
+      # 冒烟刻意不起 Milvus：CI 拉三个容器要几分钟且占内存，
+      # 向量库换成内存实现即可验证"服务能起来 + 接口能通"
+      - name: 起服务并做健康检查
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: |
+          set -uo pipefail
+          docker network create toy-net
+          docker run -d --name toy-postgres --network toy-net \
+            -e POSTGRES_USER=toy -e POSTGRES_PASSWORD=***REDACTED*** -e POSTGRES_DB=toy_retail \
+            postgres:17-alpine
+
+          echo "=== 等待数据库就绪 ==="
+          for i in $(seq 1 30); do
+            if docker exec toy-postgres pg_isready -U toy -d toy_retail >/dev/null 2>&1; then
+              echo "  数据库就绪（第 ${i} 次探测）"
+              break
+            fi
+            sleep 2
+          done
+
+          docker run -d --name toy-backend --network toy-net \
+            -e DATABASE_URL="postgresql+psycopg://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
+            -e CHECKPOINT_DATABASE_URL="postgresql://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
+            -e VECTOR_STORE=memory \
+            -e DASHSCOPE_API_KEY="${DASHSCOPE_API_KEY}" \
+            "toy-backend:${SHORT_SHA}"
+
+          echo "=== 冒烟：后端健康检查 ==="
+          for i in $(seq 1 40); do
+            if docker exec toy-backend python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')" >/dev/null 2>&1; then
+              echo "  [成功] 第 ${i} 次探测通过"
+              docker exec toy-backend python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+              break
+            fi
+            sleep 3
+          done
+
+          docker run -d --name toy-frontend --network toy-net -p 8080:80 \
+            "toy-frontend:${SHORT_SHA}"
+
+          echo "=== 冒烟：前端首页与接口反代 ==="
+          for i in $(seq 1 20); do
+            if curl -sf --max-time 3 http://127.0.0.1:8080/ >/dev/null 2>&1; then
+              echo "  [成功] 前端可访问"
+              break
+            fi
+            sleep 2
+          done
+          curl -s --max-time 5 http://127.0.0.1:8080/health | sed 's/^/    /'
+          echo ""
+          curl -s --max-time 5 http://127.0.0.1:8080/api/products?keyword=%E6%81%90%E9%BE%99 | head -c 300 | sed 's/^/    /'
+          echo ""
+
+      - name: 失败时输出容器日志
+        if: failure()
+        run: |
+          echo "=== 后端日志 ==="
+          docker logs toy-backend 2>&1 | tail -60 || true
+          echo "=== 前端日志 ==="
+          docker logs toy-frontend 2>&1 | tail -30 || true
+          echo "=== 数据库日志 ==="
+          docker logs toy-postgres 2>&1 | tail -30 || true

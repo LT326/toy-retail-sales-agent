@@ -1,0 +1,70 @@
+[project]
+name = "toy-retail-sales-agent"
+version = "0.1.0"
+description = "星橙玩具零售销售智能体：LangGraph 多 Agent + FastAPI + PostgreSQL + Milvus RAG + Vue3"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy>=2.0.36",
+    "psycopg[binary,pool]>=3.2.3",
+    "alembic>=1.14.0",
+    "pydantic-settings>=2.6.0",
+    "python-dotenv>=1.0.1",
+    "langgraph>=0.2.50",
+    "langgraph-checkpoint-postgres>=2.0.0",
+    "langchain-core>=0.3.20",
+    "langchain-openai>=0.3.0",
+    "pymilvus>=2.4.9",
+    "httpx>=0.28.0",
+]
+
+[dependency-groups]
+# CI 在 uv sync 后直接跑 ruff / pytest，两者必须随主依赖一起装
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+# ============================================================
+# 代码规范（ruff：替代 flake8 + black + isort）
+# ============================================================
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# 显式排除：仓库还没 git init 时 ruff 不会应用 .gitignore，必须自己声明
+exclude = [
+    "alembic/versions",
+    "frontend",
+    ".venv",
+    "node_modules",
+    "data",
+    "finetune_data",
+    "finetune_output",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle 错误
+    "F",   # pyflakes
+    "I",   # isort 导入排序
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+]
+ignore = ["B008"]   # FastAPI 的 Depends() 默认参数写法
+
+[tool.ruff.lint.per-file-ignores]
+# alembic/env.py 需要在 sys.path 调整后再导入 app，属于该工具的固有模式
+"alembic/env.py" = ["E402"]
+# 测试里用 assert 断言是 pytest 的固有写法
+"tests/*" = ["S101"]
+
+# ============================================================
+# 测试配置
+# ============================================================
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --tb=short"
+filterwarnings = ["ignore::DeprecationWarning"]

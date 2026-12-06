@@ -1,0 +1,110 @@
+# ============================================================
+# 星橙玩具销售智能体 · 本地/演示编排
+# ------------------------------------------------------------
+# 端口刻意错开本机已有的 脚手架模板项目 服务：
+#   postgres 55432 / milvus 19530+9091 / backend 8000 / frontend 8080
+# 启动：docker compose up -d
+# 停止：docker compose down（加 -v 会删数据卷）
+# ============================================================
+name: toy-retail
+
+services:
+  # ---------- 业务数据库 ----------
+  postgres:
+    image: postgres:17-alpine
+    container_name: toy-postgres
+    environment:
+      POSTGRES_USER: toy
+      POSTGRES_PASSWORD: ***REDACTED***
+      POSTGRES_DB: toy_retail
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - toy_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toy -d toy_retail"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [toy-net]
+
+  # ---------- 向量库：Milvus standalone ----------
+  # 说明：这里用 Milvus 2.5 的「内嵌 etcd + 本地存储」模式，只需要一个容器。
+  # 原因有二：
+  #   1) 本机镜像源对 minio/minio、bitnami/minio 一律返回 denied，拉不到对象存储镜像；
+  #   2) WSL 只有 10GB 内存，省掉 etcd + minio 两个容器能腾出约 1GB。
+  # 数据落在 toy_milvus_data 卷里，容器重建不丢向量。
+  milvus:
+    image: milvusdb/milvus:v2.5.10
+    container_name: toy-milvus
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      COMMON_STORAGETYPE: local
+    ports:
+      - "127.0.0.1:19530:19530"
+      - "127.0.0.1:9091:9091"
+    volumes:
+      - toy_milvus_data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      timeout: 20s
+      start_period: 90s
+      retries: 5
+    # WSL 内存有限（10GB），给 Milvus 加上限，避免挤爆宿主
+    deploy:
+      resources:
+        limits:
+          memory: 2560m
+    networks: [toy-net]
+
+  # ---------- 后端：FastAPI + LangGraph ----------
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: toy-backend
+    env_file: [.env]
+    environment:
+      # 容器内走服务名，不走 localhost
+      DATABASE_URL: postgresql+psycopg://toy:***REDACTED***@postgres:5432/toy_retail
+      CHECKPOINT_DATABASE_URL: postgresql://toy:***REDACTED***@postgres:5432/toy_retail
+      MILVUS_URI: http://milvus:19530
+      VECTOR_STORE: milvus
+    depends_on:
+      postgres:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    networks: [toy-net]
+
+  # ---------- 前端：Vue3 构建产物 + nginx ----------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: toy-frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+    networks: [toy-net]
+
+volumes:
+  toy_pg_data:
+  toy_milvus_data:
+
+networks:
+  toy-net:
+    driver: bridge
