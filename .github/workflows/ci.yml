@@ -182,7 +182,9 @@ jobs:
             sleep 2
           done
 
-          docker run -d --name toy-backend --network toy-net \
+          # 容器名必须是 backend：nginx.conf 的上游写的是 http://backend:8000，
+          # 而 nginx 在启动时解析上游主机名，解析不到会直接起不来
+          docker run -d --name backend --network toy-net \
             -e DATABASE_URL="postgresql+psycopg://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
             -e CHECKPOINT_DATABASE_URL="postgresql://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
             -e VECTOR_STORE=memory \
@@ -192,15 +194,15 @@ jobs:
 
           echo "=== 冒烟：后端健康检查 ==="
           for i in $(seq 1 40); do
-            if docker exec toy-backend python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')" >/dev/null 2>&1; then
+            if docker exec backend python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')" >/dev/null 2>&1; then
               echo "  [成功] 第 ${i} 次探测通过"
-              docker exec toy-backend python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+              docker exec backend python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
               break
             fi
             sleep 3
           done
 
-          docker run -d --name toy-frontend --network toy-net -p 8080:80 \
+          docker run -d --name frontend --network toy-net -p 8080:80 \
             "toy-frontend:${SHORT_SHA}"
 
           echo "=== 冒烟：前端首页与接口反代 ==="
@@ -220,8 +222,8 @@ jobs:
         if: failure()
         run: |
           echo "=== 后端日志 ==="
-          docker logs toy-backend 2>&1 | tail -60 || true
+          docker logs backend 2>&1 | tail -60 || true
           echo "=== 前端日志 ==="
-          docker logs toy-frontend 2>&1 | tail -30 || true
+          docker logs frontend 2>&1 | tail -30 || true
           echo "=== 数据库日志 ==="
           docker logs toy-postgres 2>&1 | tail -30 || true
