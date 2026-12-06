@@ -14,6 +14,8 @@
     uv run python -m app.finetune.submit                     # dry-run，只打印计划
     uv run python -m app.finetune.submit --confirm --yes     # 真实提交（会扣费）
     uv run python -m app.finetune.submit --status <job_id>   # 查询任务状态
+    uv run python -m app.finetune.submit --deploy <model> --plan <plan>
+    uv run python -m app.finetune.submit --undeploy <deployment_id>
 """
 
 import argparse
@@ -154,6 +156,35 @@ def query_status(job_id: str) -> dict:
     return {"status_code": resp.status_code, "body": resp.json()}
 
 
+def create_deployment(model: str, plan: str, capacity: int = 1) -> dict:
+    """把微调模型部署为在线服务（按小时计费，验证完必须停）。
+
+    Args:
+        model: 微调产物模型名（形如 qwen3-8b-ft-xxxx）。
+        plan: 部署套餐。实测该字段必填且接口未提供可选值列表，
+            需从百炼控制台部署页确认后填入。
+        capacity: 实例数。
+
+    Returns:
+        dict: 接口响应。
+    """
+    resp = httpx.post(
+        f"{NATIVE_BASE}/deployments",
+        headers=_headers(),
+        json={"model": model, "plan": plan, "capacity": capacity},
+        timeout=60,
+    )
+    return {"status_code": resp.status_code, "body": resp.json()}
+
+
+def delete_deployment(deployment_id: str) -> dict:
+    """停止部署（验证完必须调用，否则持续按小时计费）。"""
+    resp = httpx.delete(
+        f"{NATIVE_BASE}/deployments/{deployment_id}", headers=_headers(), timeout=60
+    )
+    return {"status_code": resp.status_code, "body": resp.json()}
+
+
 def main() -> None:
     """命令行入口。"""
     parser = argparse.ArgumentParser(description="提交/查询百炼微调任务")
@@ -161,10 +192,24 @@ def main() -> None:
     parser.add_argument("--yes", action="store_true", help="跳过交互式确认")
     parser.add_argument("--status", default="", help="查询指定任务 ID 的状态")
     parser.add_argument("--base-model", default="", help="覆盖基座模型")
+    parser.add_argument("--deploy", default="", help="把微调模型部署为在线服务（需配合 --plan）")
+    parser.add_argument("--plan", default="", help="部署套餐（从百炼控制台确认）")
+    parser.add_argument("--undeploy", default="", help="停止部署（验证完必须执行）")
     args = parser.parse_args()
 
     if args.status:
         print(json.dumps(query_status(args.status), ensure_ascii=False, indent=2))
+        return
+    if args.deploy:
+        if not args.plan:
+            print("[错误] --deploy 需要同时给 --plan（部署套餐，从百炼控制台确认）")
+            sys.exit(1)
+        print(json.dumps(create_deployment(args.deploy, args.plan),
+                         ensure_ascii=False, indent=2))
+        return
+    if args.undeploy:
+        print(json.dumps(delete_deployment(args.undeploy),
+                         ensure_ascii=False, indent=2))
         return
 
     for name in ("train.jsonl", "val.jsonl"):

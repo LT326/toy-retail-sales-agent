@@ -192,7 +192,7 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 
 - 训练目标：把"120 字内、友好、纪律话术"训进模型，从而蒸馏掉大段系统提示词（训练样本用的是**精简版提示词**）；
 - 评估口径：同一批提示在短系统提示下分别打基座与微调模型，比较合规率（字数、emoji、金额、编造联系方式四项）；
-- 实测结论见文末"微调实测"。
+- 部署与停部署也封装成了命令（`--deploy` / `--undeploy`），实测记录见第 13 节。
 
 ## 11. 踩坑记录（都是真实踩到的）
 
@@ -219,4 +219,33 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 
 ## 13. 微调实测
 
-（训练任务完成后在此填写：job、耗时、训练前后合规率对比、部署与停止记录）
+本次真实提交的训练任务（2026-12-07）：
+
+| 项 | 值 |
+| --- | --- |
+| 任务 ID | `<ft-job-id>` |
+| 基座模型 | `qwen3-8b`（开源基座；`qwen-turbo-lora` 等商用模型名已不支持微调） |
+| 训练数据 | 合成 90 条 → 去重后 80 条（train 72 / val 8） |
+| 超参 | `n_epochs=2`、`learning_rate=1e-4`、`batch_size=8`（百炼要求 ≥ 8） |
+| 计费 | 按 token，接口明确"不支持预估" |
+| 产出 | `output_cnt=2 / max_output_cnt=2`，`end_time=2026-12-07 01:10:55` |
+| 状态 | 平台侧仍显示 `RUNNING`；微调模型**尚未可调用** |
+
+如实说明两个卡点：
+
+1. **模型调用需要先部署**。直接用 `qwen3-8b-<ft-job-id>` 调兼容模式接口返回
+   `model_not_found`；而创建部署的接口要求必填 `plan`（部署套餐），
+   该字段的可选值接口未提供（`/api/v1/deployments/plans` 返回 404），需要从百炼控制台确认。
+2. 因此**训练前后的风格对比尚未跑出**。脚本已备好，拿到可调用模型名即可执行：
+
+```bash
+# 部署（plan 从控制台确认；部署按小时计费）
+uv run python -m app.finetune.submit --deploy qwen3-8b-<ft-job-id> --plan <plan>
+# 对比基座与微调模型的话术合规率
+uv run python -m app.finetune.evaluate --candidate <可调用模型名> --out finetune_data/eval.json
+# 验证完立刻停部署，避免持续计费
+uv run python -m app.finetune.submit --undeploy <deployment_id>
+```
+
+训练数据本身的质量是可验证的：`app.finetune.prepare` 的校验显示 80 条样本全部满足
+"≤120 字、无 emoji、不编造联系方式"，且金额只来自事实表。
