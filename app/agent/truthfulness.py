@@ -14,6 +14,20 @@ CLAIM_ADD_RE = re.compile(r"加入购物车|已加购|加购成功|已放入购�
 PRICE_INTENT_RE = re.compile(
     r"多少钱|会员价|什么价|心算|口算|算一下|算算|应付|实付|优惠后|折后|一共多少"
 )
+# 顾客在问库存（需求 FR-05：报库存前必须先查询）
+STOCK_INTENT_RE = re.compile(r"库存|有货|还有吗|多少件|剩多少|缺货|卖完了吗")
+# 回答里出现了具体库存数字
+STOCK_CLAIM_RE = re.compile(r"库存[^，。；\n]{0,12}?\d+\s*件|\d+\s*件[^，。；\n]{0,6}库存")
+# 能提供真实库存数据的工具
+STOCK_TOOLS = frozenset(
+    {
+        "check_inventory",
+        "search_products",
+        "get_product_detail",
+        "add_to_cart",
+        "recommend_combo",
+    }
+)
 
 from app.agent.gate import CONFIRM_RE, REFUSE_RE  # noqa: E402
 
@@ -27,11 +41,12 @@ def check_detailed(
     """校验回答与工具记录是否一致，返回 (纠偏类型, 纠偏指令)。
 
     纠偏类型决定程序侧的后续动作：
-        force_add  顾客要求加购但没加成功 -> 必须补调 add_to_cart
-        price      顾客询价但没走计价工具 -> 必须补调 calc_price
-        stock      加购被库存挡下却声称成功 -> 必须如实告知库存
-        claim      顾客没要求加购却声称已加购 -> 必须撤回说法
-        order      顾客明确确认下单但没调工具 -> 必须调 create_order
+        force_add    顾客要求加购但没加成功 -> 必须补调 add_to_cart
+        price        顾客询价但没走计价工具 -> 必须补调 calc_price
+        stock_query  问库存/报库存数字但没查询 -> 必须先查 check_inventory
+        stock        加购被库存挡下却声称成功 -> 必须如实告知库存
+        claim        顾客没要求加购却声称已加购 -> 必须撤回说法
+        order        顾客明确确认下单但没调工具 -> 必须调 create_order
 
     Args:
         last_user_text: 顾客最新原话。
@@ -72,6 +87,16 @@ def check_detailed(
             "[系统提示] 顾客在询价或要求计算金额，但工具调用记录中没有 calc_price。"
             "禁止口算、心算或凭印象报价，也不得把询价当成加购。"
             "请立即调用 calc_price 计算，再用它返回的 final_total 回复顾客。",
+        )
+    # 1.5) 库存纪律：问库存或报库存数字前必须有查询工具的记录
+    if (STOCK_INTENT_RE.search(text) or STOCK_CLAIM_RE.search(reply)) and not (
+        set(tools_called) & STOCK_TOOLS
+    ):
+        return (
+            "stock_query",
+            "[系统提示] 顾客在问库存（或你的回答里报了库存数字），但本轮没有调用任何"
+            "商品/库存查询工具。禁止凭印象报库存。请先调用 check_inventory 查询，"
+            "再用工具返回的真实库存回复顾客。",
         )
     # 2) 顾客要求加购但没加成功
     if has_add_intent and not add_ok and not stock_blocked:

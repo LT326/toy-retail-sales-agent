@@ -87,6 +87,27 @@ def test_truthfulness_add_ok_with_records():
     )
 
 
+def test_truthfulness_stock_query_requires_tool():
+    """问库存却没查工具：必须先查，不能凭印象报数。"""
+    detail = truthfulness.check_detailed("恐龙乐园有货吗", "有货，共 12 件", [])
+    assert detail is not None
+    assert detail[0] == "stock_query"
+
+
+def test_truthfulness_stock_claim_without_intent():
+    """顾客没问库存，但回答里报了库存数字，同样要拦。"""
+    detail = truthfulness.check_detailed("这个怎么样", "目前库存 12 件", [])
+    assert detail is not None
+    assert detail[0] == "stock_query"
+
+
+def test_truthfulness_stock_ok_with_tool():
+    assert (
+        truthfulness.check("恐龙乐园有货吗", "有货，共 25 件", ["check_inventory"])
+        is None
+    )
+
+
 def test_requested_qty_from_text():
     from app.agent.tools import _requested_qty
 

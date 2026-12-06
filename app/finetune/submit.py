@@ -68,7 +68,8 @@ def upload_file(path: Path) -> str:
     payload = resp.json()
     uploaded = (payload.get("data") or {}).get("uploaded_files") or []
     if not uploaded:
-        raise RuntimeError(f"上传响应里没有 file_id：{json.dumps(payload, ensure_ascii=False)[:300]}")
+        detail = json.dumps(payload, ensure_ascii=False)[:300]
+        raise RuntimeError(f"上传响应里没有 file_id：{detail}")
     return uploaded[0]["file_id"]
 
 
