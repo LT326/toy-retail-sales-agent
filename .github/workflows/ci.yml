@@ -186,6 +186,7 @@ jobs:
             -e DATABASE_URL="postgresql+psycopg://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
             -e CHECKPOINT_DATABASE_URL="postgresql://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
             -e VECTOR_STORE=memory \
+            -e APP_HOST=0.0.0.0 \
             -e DASHSCOPE_API_KEY="${DASHSCOPE_API_KEY}" \
             "toy-backend:${SHORT_SHA}"
 

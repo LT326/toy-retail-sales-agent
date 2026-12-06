@@ -42,8 +42,16 @@ class Settings(BaseSettings):
     milvus_collection: str = "toy_kb"
 
     # ---------- 服务 ----------
-    app_host: str = "0.0.0.0"
+    # 默认只绑本机：容器里由 compose 显式设 APP_HOST=0.0.0.0，
+    # 避免把服务默认暴露到所有网卡（bandit B104 会拦 0.0.0.0）
+    app_host: str = "127.0.0.1"
     app_port: int = 8000
+    # CORS 白名单（逗号分隔）。生产由 nginx 同源反代，这里只放开发端口，
+    # 不使用通配符（semgrep 会拦 wildcard-cors）
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:8080,http://127.0.0.1:8080"
+    )
     # 成本护栏（对应需求 NFR-02）
     agent_max_steps: int = 6
     agent_max_tokens: int = 700

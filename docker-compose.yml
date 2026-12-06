@@ -74,6 +74,8 @@ services:
       CHECKPOINT_DATABASE_URL: postgresql://toy:***REDACTED***@postgres:5432/toy_retail
       MILVUS_URI: http://milvus:19530
       VECTOR_STORE: milvus
+      # 容器内必须绑所有网卡，否则宿主端口映射不进来（宿主侧仍只映射到 127.0.0.1）
+      APP_HOST: 0.0.0.0
     depends_on:
       postgres:
         condition: service_healthy

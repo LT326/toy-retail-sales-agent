@@ -30,10 +30,12 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# 前端开发服务器与 nginx 反代都要跨域访问
+# CORS 只放配置里的白名单（开发端口），生产由 nginx 同源反代，不需要通配符
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()
+    ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
