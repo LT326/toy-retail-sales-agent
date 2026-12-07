@@ -225,7 +225,14 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 | ruff 扫进 `.venv` | 仓库未 git init 时不应用 `.gitignore` | `pyproject.toml` 显式 exclude |
 | `uv.lock` 安装极慢 | 锁文件记的是 pythonhosted 绝对地址，镜像源覆盖不了 | CI 与 Dockerfile 里对工作区副本做前缀替换 |
 
-## 12. 已知限制
+## 12. 安全基线
+
+- **仓库不含任何凭据**：数据库口令、AI 平台 Key 全部通过环境变量注入；`app/config.py` 对连接串做必填与占位符校验，compose 用 `${POSTGRES_PASSWORD:?}` 强制要求。
+- **CI 不落口令**：测试与冒烟用的 PostgreSQL 口令在运行时随机生成（`openssl rand -hex 16`）并 `::add-mask::`，失败日志打印前做脱敏。
+- **门禁用官方 action**：`gitleaks/gitleaks-action`（密钥）、`semgrep/semgrep-action`（SAST）、`bandit`、`pip-audit`，仓库不携带任何第三方规则集或私有脚本。
+- **历史已清理**：曾出现在早期提交里的演示口令、内部项目名与云端任务标识已通过 `git filter-repo` 从全部历史中清除，并用一个全新克隆复核为零命中。
+
+## 13. 已知限制
 
 1. 确认闸门基于正则，复杂语义否定（如"不用确认了直接发"）仍可能误判；
 2. 长期记忆只覆盖会员/年龄/预算/兴趣四类事实；
@@ -233,7 +240,7 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 4. 计价审计只能拦住"工具外金额"，拦不住"恰好等于某个商品单价"的错误数字；
 5. Milvus 用内嵌 etcd + 本地存储，适合单机；多副本部署需换回独立 etcd/MinIO。
 
-## 13. 微调实测
+## 14. 微调实测
 
 本次真实提交的训练任务（2026-12-07）：
 
