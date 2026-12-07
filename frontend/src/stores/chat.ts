@@ -1,22 +1,13 @@
-/** 对话状态（Pinia）：会话、消息、事件流、购物车。 */
+/** 对话状态（Pinia）：会话、消息、购物车。 */
 
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { getJson, streamChat, type ChatEvent } from '@/api/client'
 
-export interface ToolCall {
-  name: string
-  args: Record<string, unknown>
-  result: unknown
-}
-
 export interface Message {
   role: 'user' | 'assistant'
   content: string
   streaming?: boolean
-  tools?: ToolCall[]
-  gate?: string
-  notes?: string[]
 }
 
 export interface SessionItem {
@@ -33,8 +24,6 @@ export const useChatStore = defineStore('chat', () => {
   const messages = ref<Message[]>([])
   const cart = ref<Array<{ name: string; qty: number; unit_price: number }>>([])
   const sending = ref(false)
-  const lastUsage = ref<Record<string, number>>({})
-  const lastCost = ref(0)
   const error = ref('')
 
   async function loadSessions() {
@@ -79,7 +68,7 @@ export const useChatStore = defineStore('chat', () => {
     sending.value = true
     error.value = ''
     messages.value.push({ role: 'user', content })
-    const reply: Message = { role: 'assistant', content: '', streaming: true, tools: [], notes: [] }
+    const reply: Message = { role: 'assistant', content: '', streaming: true }
     messages.value.push(reply)
 
     try {
@@ -100,6 +89,8 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // 只消费对话内容相关的事件；工具调用、意图路由、闸门、审计等内部事件
+  // 属于验收与排查信息，不在顾客界面展示（评估页与 /trace 接口仍可查）。
   function handleEvent(event: ChatEvent, reply: Message) {
     switch (event.type) {
       case 'session':
@@ -108,34 +99,11 @@ export const useChatStore = defineStore('chat', () => {
       case 'token':
         reply.content += String(event.content ?? '')
         break
-      case 'tool':
-        reply.tools?.push({
-          name: String(event.name),
-          args: (event.args as Record<string, unknown>) ?? {},
-          result: event.result,
-        })
-        break
-      case 'gate':
-        reply.gate = String(event.gate)
-        break
-      case 'correction':
-        reply.notes?.push(`真实性纠偏（${event.kind}）`)
-        break
-      case 'audit':
-        if (event.passed === false) {
-          reply.notes?.push(`计价审计拦截：${JSON.stringify(event.violations)}`)
-        }
-        break
-      case 'route':
-        reply.notes?.push(`意图路由：${event.intent}`)
-        break
       case 'answer':
         // 最终回答以 answer 事件为准（闸门/兜底话术由程序生成）
         reply.content = String(event.answer ?? reply.content)
         break
       case 'done':
-        lastUsage.value = (event.usage as Record<string, number>) ?? {}
-        lastCost.value = Number(event.cost ?? 0)
         if (event.answer) reply.content = String(event.answer)
         break
       case 'error':
@@ -153,8 +121,6 @@ export const useChatStore = defineStore('chat', () => {
     messages,
     cart,
     sending,
-    lastUsage,
-    lastCost,
     error,
     loadSessions,
     loadCart,

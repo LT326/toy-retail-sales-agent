@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useChatStore } from '@/stores/chat'
 
 const store = useChatStore()
 const input = ref('')
+const inputEl = ref<HTMLInputElement | null>(null)
+const hint = ref('')
+let hintTimer: ReturnType<typeof setTimeout> | undefined
+
+// 空状态给出的示例问题，点击即发
+const EXAMPLES = [
+  '给4岁孩子推荐200元以内的礼物',
+  '你们店卖的最火的一款礼物是什么？',
+  '恐龙乐园积木有货吗？',
+  '退换货要几天？',
+]
 
 onMounted(async () => {
   await store.loadSessions()
@@ -20,6 +31,18 @@ async function send() {
 async function confirmOrder() {
   await store.send('确认下单')
 }
+
+// 「新建」必须给出看得见的反馈：清空消息与输入框、聚焦输入框、提示已开启新对话
+function startNew() {
+  store.newSession()
+  input.value = ''
+  hint.value = '已开启新对话，直接输入问题即可'
+  if (hintTimer) clearTimeout(hintTimer)
+  hintTimer = setTimeout(() => {
+    hint.value = ''
+  }, 2500)
+  nextTick(() => inputEl.value?.focus())
+}
 </script>
 
 <template>
@@ -28,7 +51,7 @@ async function confirmOrder() {
     <aside class="panel sidebar">
       <div class="row" style="justify-content: space-between">
         <h3>会话</h3>
-        <button @click="store.newSession()">新建</button>
+        <button @click="startNew">新建</button>
       </div>
       <div
         v-for="s in store.sessions"
@@ -46,26 +69,32 @@ async function confirmOrder() {
     <!-- 中间：消息流 -->
     <section class="panel chat-main">
       <div class="messages">
+        <div v-if="!store.messages.length" class="empty">
+          <p class="empty-title">开始一段新对话</p>
+          <p class="muted">可以这样问：</p>
+          <div class="examples">
+            <button
+              v-for="(q, i) in EXAMPLES"
+              :key="i"
+              class="chip"
+              :disabled="store.sending"
+              @click="store.send(q)"
+            >
+              {{ q }}
+            </button>
+          </div>
+        </div>
         <div v-for="(m, i) in store.messages" :key="i" class="msg" :class="m.role">
           <div class="bubble">{{ m.content || (m.streaming ? '…' : '') }}</div>
-          <div v-if="m.tools?.length" class="tools">
-            <span v-for="(t, j) in m.tools" :key="j" class="tag">
-              工具 {{ t.name }}
-            </span>
-          </div>
-          <div v-if="m.gate" class="tools">
-            <span class="tag warn">确认闸门：{{ m.gate }}</span>
-          </div>
-          <div v-if="m.notes?.length" class="tools">
-            <span v-for="(n, j) in m.notes" :key="j" class="tag">{{ n }}</span>
-          </div>
         </div>
       </div>
 
       <p v-if="store.error" class="error">{{ store.error }}</p>
+      <p v-if="hint" class="hint">{{ hint }}</p>
 
       <div class="row input-row">
         <input
+          ref="inputEl"
           v-model="input"
           style="flex: 1"
           placeholder="例如：给4岁孩子推荐200元以内的礼物"
@@ -73,11 +102,6 @@ async function confirmOrder() {
         />
         <button class="primary" :disabled="store.sending" @click="send">发送</button>
         <button :disabled="store.sending" @click="confirmOrder">确认下单</button>
-      </div>
-      <div class="muted usage">
-        本轮 LLM {{ store.lastUsage.llm_calls ?? 0 }} 次 · token
-        {{ store.lastUsage.prompt_tokens ?? 0 }}+{{ store.lastUsage.completion_tokens ?? 0 }}
-        · 估算 {{ store.lastCost }} 元
       </div>
     </section>
 
@@ -104,7 +128,7 @@ async function confirmOrder() {
         </tbody>
       </table>
       <p v-else class="muted">购物车是空的。</p>
-      <p class="muted">金额以计价工具为准，前端不做任何计算。</p>
+      <p class="muted">优惠与应付金额以结算结果为准。</p>
     </aside>
   </div>
 </template>
@@ -150,6 +174,38 @@ async function confirmOrder() {
   padding-right: 4px;
 }
 
+.empty {
+  margin: auto 0;
+  text-align: center;
+}
+
+.empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.chip {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 .msg {
   display: flex;
   flex-direction: column;
@@ -173,18 +229,13 @@ async function confirmOrder() {
   color: #fff;
 }
 
-.tools {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+.hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--brand);
 }
 
 .input-row {
   margin-top: 10px;
-}
-
-.usage {
-  margin-top: 6px;
-  font-size: 12px;
 }
 </style>
