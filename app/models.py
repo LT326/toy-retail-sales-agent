@@ -1,7 +1,7 @@
 """ORM 模型：把第 11 章领域层的内存数据结构落到 PostgreSQL。
 
 表清单与职责：
-    products           商品目录（13 个 SKU 的生产化版本）
+    products           商品目录（30 个 SKU 的生产化版本，含销量字段）
     promotion_rules    促销规则（把硬编码常量变成运营可改的数据）
     carts / cart_items 会话购物车（跨请求持久化，替代内存 Cart）
     orders / order_items  订单与明细（金额与报价同源：都来自 pricing.calc_price）
@@ -47,6 +47,8 @@ class Product(Base):
     age_max: Mapped[int] = mapped_column(Integer)
     price: Mapped[float] = mapped_column(Float)
     stock: Mapped[int] = mapped_column(Integer, default=0)
+    # 累计销量：热销查询（get_bestsellers）的唯一依据，种子数据里给成长尾分布
+    sales_count: Mapped[int] = mapped_column(Integer, default=0)
     keywords: Mapped[list] = mapped_column(JSON, default=list)
     description: Mapped[str] = mapped_column(Text, default="")
 

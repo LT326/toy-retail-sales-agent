@@ -81,7 +81,7 @@
 │   ├── domain/              领域层：pricing(唯一计价) / catalog / cart / orders
 │   ├── agent/
 │   │   ├── graph.py         LangGraph 多 Agent 图（11 个节点）
-│   │   ├── tools.py         9 个工具的 JSON Schema 与程序侧执行
+│   │   ├── tools.py         10 个工具的 JSON Schema 与程序侧执行
 │   │   ├── gate.py          确认闸门（拒绝优先于确认）
 │   │   ├── truthfulness.py  操作真实性校验（五类纠偏）
 │   │   ├── audit.py         计价审计（金额必须来自工具）
@@ -96,7 +96,7 @@
 ├── docs/                    需求 / 设计 / 开发三份课程文档的公开版
 ├── frontend/                Vue3 应用（5 个页面）+ Dockerfile + nginx.conf
 ├── scripts/                 seed / bootstrap / doctor / run_demo / ingest_kb
-├── tests/                   78 个用例（SQLite + 假模型，零网络零费用）
+├── tests/                   89 个用例（SQLite + 假模型，零网络零费用）
 ├── .github/workflows/ci.yml 四阶段流水线
 └── LICENSE                  MIT
 ```

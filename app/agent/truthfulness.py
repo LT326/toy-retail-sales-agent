@@ -24,6 +24,7 @@ STOCK_TOOLS = frozenset(
         "check_inventory",
         "search_products",
         "get_product_detail",
+        "get_bestsellers",
         "add_to_cart",
         "recommend_combo",
     }

@@ -3,7 +3,8 @@
 与第 11 章的差别：
 1. 工具实现全部落库（PostgreSQL），不再是内存字典；
 2. 新增 retrieve_kb（RAG 检索，迭代方向 1）；
-3. create_order 的三种走向由 gate.py 判定，话术由程序生成。
+3. 新增 get_bestsellers（热销查询，销量来自 products.sales_count）；
+4. create_order 的三种走向由 gate.py 判定，话术由程序生成。
 """
 
 import json
@@ -23,11 +24,29 @@ from app.domain.pricing import calc_price
 TOOLS_SPEC = [
     {"type": "function", "function": {
         "name": "search_products",
-        "description": "按关键词、适用年龄、价格上限检索商品目录，返回命中的商品摘要列表。",
+        "description": "按关键词、适用年龄、价格上限检索商品目录，返回命中的商品摘要列表"
+                       "（按销量降序）。keyword 请传具体品类或标签（如：恐龙、积木、毛绒、礼物），"
+                       "不要传「玩具」「最火」这类不携带商品信息的泛词；"
+                       "返回 relaxed=true 表示没有直接匹配的商品、已放宽为在售商品，必须如实说明。",
         "parameters": {"type": "object", "properties": {
-            "keyword": {"type": "string", "description": "关键词，如：恐龙、积木、毛绒；可为空"},
+            "keyword": {
+                "type": "string",
+                "description": "关键词，如：恐龙、积木、礼物；可为空",
+            },
             "age_group": {"type": "string", "description": "孩子年龄，如：4 或 4岁；可为空"},
             "max_price": {"type": "number", "description": "价格上限（元）；可为空"}},
+            "required": []}}},
+    {"type": "function", "function": {
+        "name": "get_bestsellers",
+        "description": "按销量降序查询热销商品，可按分类或标签过滤。"
+                       "顾客问「最火/热门/爆款/销量最好/卖得最好」时必须调用本工具，"
+                       "回答里的商品名称、价格、销量必须逐字来自返回结果，禁止编造或估算销量。",
+        "parameters": {"type": "object", "properties": {
+            "category": {
+                "type": "string",
+                "description": "分类或标签，如：礼物、积木；可为空表示全场",
+            },
+            "limit": {"type": "integer", "description": "返回条数，默认 3，最大 8"}},
             "required": []}}},
     {"type": "function", "function": {
         "name": "get_product_detail",
@@ -280,6 +299,12 @@ def dispatch(db: Session, ctx: ToolContext, name: str, args: dict) -> ToolOutcom
         return ToolOutcome(result=cart_domain.clear_cart(db, ctx.user_id))
     if name == "search_products":
         return ToolOutcome(result=catalog.search_products(db, **args))
+    if name == "get_bestsellers":
+        return ToolOutcome(
+            result=catalog.get_bestsellers(
+                db, args.get("category", ""), args.get("limit", 3)
+            )
+        )
     if name == "get_product_detail":
         return ToolOutcome(result=catalog.get_product_detail(db, args.get("name", "")))
     if name == "check_inventory":

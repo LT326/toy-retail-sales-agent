@@ -3,7 +3,7 @@
 隔离策略：
 1. 用 SQLite 内存库替换 PostgreSQL（领域层与图节点都走 session_scope，
    打补丁 SessionLocal 即可全局生效），测试不依赖外部容器；
-2. 每个用例清空全部表并重新写入种子数据（13 商品 + 4 条促销规则）；
+2. 每个用例清空全部表并重新写入种子数据（30 商品 + 4 条促销规则）；
 3. 向量库换成内存实现，embedding 换成固定向量，测试零网络、零费用。
 """
 
@@ -72,20 +72,8 @@ def session_factory(engine, monkeypatch):
     with factory() as db:
         for model in ALL_MODELS:
             db.query(model).delete()
-        for pid, name, cat, amin, amax, price, stock, kw, desc in PRODUCTS:
-            db.add(
-                Product(
-                    id=pid,
-                    name=name,
-                    category=cat,
-                    age_min=amin,
-                    age_max=amax,
-                    price=price,
-                    stock=stock,
-                    keywords=kw,
-                    description=desc,
-                )
-            )
+        for item in PRODUCTS:
+            db.add(Product(**item))
         for code, value, desc in RULES:
             db.add(PromotionRule(code=code, value=value, description=desc, active=True))
         db.commit()
