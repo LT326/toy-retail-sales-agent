@@ -231,6 +231,7 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 - **CI 不落口令**：测试与冒烟用的 PostgreSQL 口令在运行时随机生成（`openssl rand -hex 16`）并 `::add-mask::`，失败日志打印前做脱敏。
 - **门禁用官方 action**：`gitleaks/gitleaks-action`（密钥）、`semgrep/semgrep-action`（SAST）、`bandit`、`pip-audit`，仓库不携带任何第三方规则集或私有脚本。
 - **历史已清理**：曾出现在早期提交里的演示口令、内部项目名与云端任务标识已通过 `git filter-repo` 从全部历史中清除，并用一个全新克隆复核为零命中。
+- **首次推送的门禁误报**：`gitleaks-action` 在仓库的首个 push 上会用根提交构造扫描区间（`root^..HEAD`），根提交没有父提交会报 `fatal: ambiguous argument` 并让步骤失败，日志里会同时出现 `no leaks found in partial scan`。这是 action 的已知行为而非真实泄露，再推一次（`before` 为真实提交）即恢复正常。
 
 ## 13. 已知限制
 
