@@ -2,7 +2,11 @@
 
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 连接串里出现这些占位符说明用户还没填真实值，直接失败得清楚一点
+PLACEHOLDER_MARKERS = ("CHANGE_ME", "your-password", "xxxxx")
 
 
 class Settings(BaseSettings):
@@ -25,15 +29,28 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
 
     # ---------- 数据库 ----------
+    # 必填、不给默认值：仓库里不出现任何数据库口令。
     # 本地一律用 127.0.0.1：Windows 上 localhost 会先解析 IPv6(::1)，
     # 而 compose 只绑 127.0.0.1，实测每次新建连接要卡 130 秒才回落。
-    database_url: str = (
-        "postgresql+psycopg://toy:***REDACTED***@127.0.0.1:55432/toy_retail"
-    )
+    database_url: str
     # LangGraph 检查点用 psycopg 原生连接串（不带 +psycopg）
-    checkpoint_database_url: str = (
-        "postgresql://toy:***REDACTED***@127.0.0.1:55432/toy_retail"
-    )
+    checkpoint_database_url: str
+
+    @field_validator("database_url", "checkpoint_database_url")
+    @classmethod
+    def _must_be_real(cls, value: str, info) -> str:
+        """连接串必须显式提供，且不能还是占位符。"""
+        text = (value or "").strip()
+        if not text:
+            raise ValueError(
+                f"{info.field_name} 必须通过环境变量或 .env 提供（示例见 .env.example）"
+            )
+        for marker in PLACEHOLDER_MARKERS:
+            if marker.lower() in text.lower():
+                raise ValueError(
+                    f"{info.field_name} 仍是占位符（{marker}），请填入真实值"
+                )
+        return text
 
     # ---------- 向量库 ----------
     # milvus：真实向量库；memory：CI 与单元测试（不依赖 Milvus 容器）

@@ -1,9 +1,13 @@
 # 星橙玩具零售销售智能体（Toy Retail Sales Agent）
 
 > 第 11 章《玩具零售销售智能体开发全过程实战》的生产化重写。
-> 业务口径（商品、促销、工具、闸门、验收场景）严格遵循 [需求](../doc/requirement/)、[设计](../doc/design/)、[开发](../doc/development/) 三份文档，
+> 业务口径（商品、促销、工具、闸门、验收场景）严格遵循仓库内 [需求文档](<docs/第11章 玩具零售销售智能体开发全过程实战 需求文档.md>)、
+> [设计文档](<docs/第11章 玩具零售销售智能体开发全过程实战 设计文档.md>)、[开发文档](<docs/第11章 玩具零售销售智能体开发全过程实战 开发文档.md>)，
 > 技术栈换成真实工程栈：**LangGraph 多 Agent + FastAPI + PostgreSQL + Milvus RAG + Vue3 + Docker + GitHub Actions**，
 > 并把开发文档第 8.2 节的四个"后续迭代方向"全部实现。
+>
+> **本项目基于阿里云百炼（通义千问 / Qwen）API 开发**：对话用 `qwen-plus`，向量化用 `text-embedding-v3`。
+> 仓库内的商品、促销规则、门店政策均为教学用的虚构数据，不对应任何真实门店。
 
 ---
 
@@ -27,7 +31,7 @@
 | 向量库 | **Milvus standalone**（Docker） | 促销细则与退换货政策 RAG |
 | 前端 | **Vue 3 + Vite + TypeScript + Pinia + Vue Router** | 对话、商品、订单、评估看板、知识库五个页面 |
 | 编排 | **Docker Compose** | postgres / milvus / backend / frontend |
-| 质量 | ruff + pytest + mypy(advisory) + 四道安全门禁 | 门禁脚本复用 脚手架模板项目 模板 |
+| 质量 | ruff + pytest + mypy(advisory) + 四道安全门禁 | gitleaks / semgrep / bandit / pip-audit，全部用官方 action 或社区工具 |
 | CI | **GitHub Actions** | 门禁 → 测试 → 前端构建 → 镜像冒烟 |
 
 ## 3. 架构
@@ -89,11 +93,13 @@
 │   ├── finetune/            合成数据 / 校验切分 / 提交 / 前后对比
 │   └── api/                 chat / products / kb / eval 四组路由
 ├── alembic/                 数据库迁移
-├── kb/                      促销细则、退换货政策、会员制度（Markdown）
+├── kb/                      促销细则、退换货政策、会员制度（Markdown，虚构门店数据）
+├── docs/                    需求 / 设计 / 开发三份课程文档的公开版
 ├── frontend/                Vue3 应用（5 个页面）+ Dockerfile + nginx.conf
-├── scripts/                 seed / bootstrap / doctor / run_demo / ingest_kb / 门禁脚本
-├── tests/                   82 个用例（SQLite + 假模型，零网络零费用）
-└── .github/workflows/ci.yml 四阶段流水线
+├── scripts/                 seed / bootstrap / doctor / run_demo / ingest_kb
+├── tests/                   85 个用例（SQLite + 假模型，零网络零费用）
+├── .github/workflows/ci.yml 四阶段流水线
+└── LICENSE                  MIT
 ```
 
 ## 5. 快速开始
@@ -101,7 +107,7 @@
 ### 5.1 Docker 一条命令起全栈
 
 ```bash
-cp .env.example .env          # 填入 DASHSCOPE_API_KEY
+cp .env.example .env          # 填入 DASHSCOPE_API_KEY 与 POSTGRES_PASSWORD
 docker compose up -d --build  # postgres + milvus + backend + frontend
 ```
 
@@ -109,7 +115,13 @@ docker compose up -d --build  # postgres + milvus + backend + frontend
 - 后端文档 <http://127.0.0.1:8000/docs>
 - 后端启动时自动执行 **迁移 → 种子数据 → 灌知识库**（`scripts/bootstrap.py`）
 
-端口刻意错开本机已有的服务：Postgres `55432`、Milvus `19530/9091`、后端 `8000`、前端 `8080`。
+`POSTGRES_PASSWORD` **没有默认值**，必须显式设置（compose 用 `${POSTGRES_PASSWORD:?...}` 强制校验，
+`app/config.py` 也会拒绝空值与 `CHANGE_ME` 占位符）。建议用随机口令：`openssl rand -hex 16`。
+
+端口规划：Postgres `15432`、Milvus `19530/9091`、后端 `8000`、前端 `8080`（宿主侧全部只绑 `127.0.0.1`）。
+
+> 如果启动时报 `ports are not available`，多半是该端口落进了 Windows 的保留端口段。
+> 用 `netsh interface ipv4 show excludedportrange protocol=tcp` 查一下，改 `.env` 里的 `POSTGRES_PORT` 即可。
 
 ### 5.2 本地开发（uv）
 
@@ -171,13 +183,17 @@ uv run python scripts/run_demo.py --all     # 8 场景真实验收
 
 `.github/workflows/ci.yml` 四个阶段：
 
-1. **quality-gate**：gitleaks（密钥）+ semgrep（离线规则，随仓库分发）+ bandit + pip-audit；
-2. **test**：真实 PostgreSQL service，`ruff` + `mypy`(advisory) + Alembic 迁移 + 种子 + `pytest`；
+1. **quality-gate**：`gitleaks/gitleaks-action`（扫全量 git 历史）+ `semgrep/semgrep-action`（规则集 `p/python`）
+   + `bandit`（中危及以上）+ `pip-audit`（对 `uv.lock` 导出的清单）；
+2. **test**：临时 PostgreSQL 容器，`ruff` + `mypy`(advisory) + Alembic 迁移 + 种子 + `pytest`；
 3. **frontend**：`vue-tsc` 类型检查 + Vite 构建；
 4. **docker-build**（仅 main）：构建两个镜像并冒烟，**不拉 Milvus**（向量库换内存实现）。
 
-门禁脚本 `门禁脚本`、离线规则 `离线规则集`、`密钥扫描配置` 直接复用 脚手架模板项目 模板，
-改造点只有三处：自建 runner 检出 → `actions/checkout`；预装 CI 镜像 → `setup-uv`；`模板网络` → 自建 docker network。
+两点设计：
+
+- **门禁全部用官方 action 或社区工具**，仓库不携带任何第三方规则集或私有脚本；
+- **数据库口令运行时随机生成**（`openssl rand -hex 16` + `::add-mask::`），仓库与 CI 日志里都不出现任何口令；
+  失败时打印的容器日志会先做脱敏替换。
 
 ## 10. 微调流水线
 
@@ -223,7 +239,7 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 
 | 项 | 值 |
 | --- | --- |
-| 任务 ID | `<ft-job-id>` |
+| 任务 ID | `<ft-job-id>`（示例已脱敏） |
 | 基座模型 | `qwen3-8b`（开源基座；`qwen-turbo-lora` 等商用模型名已不支持微调） |
 | 训练数据 | 合成 90 条 → 去重后 80 条（train 72 / val 8） |
 | 超参 | `n_epochs=2`、`learning_rate=1e-4`、`batch_size=8`（百炼要求 ≥ 8） |
@@ -233,14 +249,14 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 
 如实说明两个卡点：
 
-1. **模型调用需要先部署**。直接用 `qwen3-8b-<ft-job-id>` 调兼容模式接口返回
+1. **模型调用需要先部署**。直接用微调产物模型名（形如 `qwen3-8b-ft-<job-id>`）调兼容模式接口返回
    `model_not_found`；而创建部署的接口要求必填 `plan`（部署套餐），
    该字段的可选值接口未提供（`/api/v1/deployments/plans` 返回 404），需要从百炼控制台确认。
 2. 因此**训练前后的风格对比尚未跑出**。脚本已备好，拿到可调用模型名即可执行：
 
 ```bash
 # 部署（plan 从控制台确认；部署按小时计费）
-uv run python -m app.finetune.submit --deploy qwen3-8b-<ft-job-id> --plan <plan>
+uv run python -m app.finetune.submit --deploy <finetuned-model> --plan <plan>
 # 对比基座与微调模型的话术合规率
 uv run python -m app.finetune.evaluate --candidate <可调用模型名> --out finetune_data/eval.json
 # 验证完立刻停部署，避免持续计费

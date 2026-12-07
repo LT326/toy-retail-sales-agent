@@ -1,8 +1,8 @@
 # ============================================================
 # 星橙玩具销售智能体 · 本地/演示编排
 # ------------------------------------------------------------
-# 端口刻意错开本机已有的 脚手架模板项目 服务：
-#   postgres 55432 / milvus 19530+9091 / backend 8000 / frontend 8080
+# 端口规划：postgres 15432 / milvus 19530+9091 / backend 8000 / frontend 8080
+# 启动前必须在 .env 里设置 POSTGRES_PASSWORD（无默认值，仓库不含任何口令）
 # 启动：docker compose up -d
 # 停止：docker compose down（加 -v 会删数据卷）
 # ============================================================
@@ -14,12 +14,12 @@ services:
     image: postgres:17-alpine
     container_name: toy-postgres
     environment:
-      POSTGRES_USER: toy
-      POSTGRES_PASSWORD: ***REDACTED***
-      POSTGRES_DB: toy_retail
+      POSTGRES_USER: ${POSTGRES_USER:-toy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须在 .env 中设置}
+      POSTGRES_DB: ${POSTGRES_DB:-toy_retail}
       TZ: Asia/Shanghai
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
     volumes:
       - toy_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -69,9 +69,9 @@ services:
     container_name: toy-backend
     env_file: [.env]
     environment:
-      # 容器内走服务名，不走 localhost
-      DATABASE_URL: postgresql+psycopg://toy:***REDACTED***@postgres:5432/toy_retail
-      CHECKPOINT_DATABASE_URL: postgresql://toy:***REDACTED***@postgres:5432/toy_retail
+      # 容器内走服务名，不走 localhost；口令来自 .env，不写死在仓库里
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-toy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-toy_retail}
+      CHECKPOINT_DATABASE_URL: postgresql://${POSTGRES_USER:-toy}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-toy_retail}
       MILVUS_URI: http://milvus:19530
       VECTOR_STORE: milvus
       # 容器内必须绑所有网卡，否则宿主端口映射不进来（宿主侧仍只映射到 127.0.0.1）

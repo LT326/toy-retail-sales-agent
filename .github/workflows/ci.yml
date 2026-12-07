@@ -1,17 +1,19 @@
 # ============================================================
 # 星橙玩具销售智能体 · CI
 # ------------------------------------------------------------
-# 复用 脚手架模板项目 模板项目的四道质量门禁（gitleaks / semgrep 离线规则 /
-# bandit / pip-audit），并把 Gitea Actions 的写法改造成 GitHub Actions：
-#   · 自建 runner + CI_TOKEN 检出  ->  actions/checkout
-#   · 模板 CI 镜像:3.12 预装镜像   ->  ubuntu-latest + setup-uv
-#   · 模板网络 网络内互通            ->  自建 docker network
-#
 # 阶段：
 #   quality-gate  密钥 / SAST / 依赖漏洞（快速失败，放最前）
 #   test          ruff + mypy(advisory) + alembic 迁移 + pytest（真实 PostgreSQL）
 #   frontend      vue-tsc 类型检查 + vite 构建
 #   docker-build  镜像构建 + 冒烟（仅 main 分支；不拉 Milvus，用内存向量库）
+#
+# 门禁全部用官方/社区 action，不依赖任何私有仓库资产：
+#   密钥扫描  gitleaks/gitleaks-action（扫全量 git 历史）
+#   SAST      semgrep/semgrep-action（规则集 p/python）
+#   Python    bandit（uv tool run，中危及以上）
+#   依赖漏洞  pip-audit（对 uv.lock 导出的清单）
+#
+# 数据库口令一律运行时随机生成，绝不写进仓库。
 # ============================================================
 name: CI
 
@@ -27,51 +29,64 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
-          # gitleaks 扫的是 git 历史，浅克隆会漏检
+          # 密钥扫描要扫 git 历史，浅克隆会漏检
           fetch-depth: 0
 
-      - name: 安装门禁工具
+      - name: 密钥扫描（gitleaks 官方 action）
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST（semgrep 官方 action）
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: p/python
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Python 安全检查（bandit · 中危及以上）
+        run: uv tool run bandit -r app -ll -q
+
+      - name: 依赖漏洞扫描（pip-audit）
         run: |
           set -euo pipefail
-          pipx install semgrep bandit pip-audit
-          GITLEAKS_VERSION=8.21.2
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: 运行质量门禁
-        env:
-          SF_CI_STRICT: "1"
-        run: bash 门禁脚本
+          uv export --frozen --no-hashes -o /tmp/req.txt
+          uv tool run pip-audit -r /tmp/req.txt --disable-pip --no-deps \
+            --index-url https://mirrors.huaweicloud.com/repository/pypi/simple/ \
+            --timeout 60
 
   test:
     name: 代码检查与测试
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: toy
-          POSTGRES_PASSWORD: ***REDACTED***
-          POSTGRES_DB: toy_retail
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      # 统一用 127.0.0.1：localhost 会先解析 IPv6，容器端口只绑 IPv4
-      DATABASE_URL: postgresql+psycopg://toy:***REDACTED***@127.0.0.1:5432/toy_retail
-      CHECKPOINT_DATABASE_URL: postgresql://toy:***REDACTED***@127.0.0.1:5432/toy_retail
-      # CI 不拉 Milvus（三个容器、2GB 内存），向量检索走内存实现
-      VECTOR_STORE: memory
-      DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+
+      # 口令随机生成后写进 GITHUB_ENV，只在本次 job 内有效，不落盘、不入库
+      - name: 启动临时 PostgreSQL
+        run: |
+          set -euo pipefail
+          PW="$(openssl rand -hex 16)"
+          echo "::add-mask::${PW}"
+          {
+            echo "POSTGRES_PASSWORD=${PW}"
+            echo "DATABASE_URL=postgresql+psycopg://toy:${PW}@127.0.0.1:5432/toy_retail"
+            echo "CHECKPOINT_DATABASE_URL=postgresql://toy:${PW}@127.0.0.1:5432/toy_retail"
+            echo "VECTOR_STORE=memory"
+          } >> "$GITHUB_ENV"
+          docker run -d --name pg-test -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=toy -e POSTGRES_PASSWORD="${PW}" -e POSTGRES_DB=toy_retail \
+            postgres:17-alpine
+          for i in $(seq 1 30); do
+            if docker exec pg-test pg_isready -U toy -d toy_retail >/dev/null 2>&1; then
+              echo "  数据库就绪（第 ${i} 次探测）"
+              break
+            fi
+            sleep 2
+          done
 
       - name: 安装 uv
         uses: astral-sh/setup-uv@v5
@@ -118,6 +133,8 @@ jobs:
           uv run --frozen python scripts/seed.py
 
       - name: 运行测试（pytest）
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
         run: uv run --frozen pytest -v
 
   frontend:
@@ -161,16 +178,18 @@ jobs:
           docker build -t "toy-frontend:${SHORT_SHA}" ./frontend
           echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
 
-      # 冒烟刻意不起 Milvus：CI 拉三个容器要几分钟且占内存，
+      # 冒烟刻意不起 Milvus：CI 拉容器要几分钟且占内存，
       # 向量库换成内存实现即可验证"服务能起来 + 接口能通"
       - name: 起服务并做健康检查
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
         run: |
           set -uo pipefail
+          PW="$(openssl rand -hex 16)"
+          echo "::add-mask::${PW}"
           docker network create toy-net
           docker run -d --name toy-postgres --network toy-net \
-            -e POSTGRES_USER=toy -e POSTGRES_PASSWORD=***REDACTED*** -e POSTGRES_DB=toy_retail \
+            -e POSTGRES_USER=toy -e POSTGRES_PASSWORD="${PW}" -e POSTGRES_DB=toy_retail \
             postgres:17-alpine
 
           echo "=== 等待数据库就绪 ==="
@@ -185,8 +204,8 @@ jobs:
           # 容器名必须是 backend：nginx.conf 的上游写的是 http://backend:8000，
           # 而 nginx 在启动时解析上游主机名，解析不到会直接起不来
           docker run -d --name backend --network toy-net \
-            -e DATABASE_URL="postgresql+psycopg://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
-            -e CHECKPOINT_DATABASE_URL="postgresql://toy:***REDACTED***@toy-postgres:5432/toy_retail" \
+            -e DATABASE_URL="postgresql+psycopg://toy:${PW}@toy-postgres:5432/toy_retail" \
+            -e CHECKPOINT_DATABASE_URL="postgresql://toy:${PW}@toy-postgres:5432/toy_retail" \
             -e VECTOR_STORE=memory \
             -e APP_HOST=0.0.0.0 \
             -e DASHSCOPE_API_KEY="${DASHSCOPE_API_KEY}" \
@@ -215,15 +234,16 @@ jobs:
           done
           curl -s --max-time 5 http://127.0.0.1:8080/health | sed 's/^/    /'
           echo ""
-          curl -s --max-time 5 http://127.0.0.1:8080/api/products?keyword=%E6%81%90%E9%BE%99 | head -c 300 | sed 's/^/    /'
+          curl -s --max-time 5 "http://127.0.0.1:8080/api/products?keyword=%E6%81%90%E9%BE%99" | head -c 300 | sed 's/^/    /'
           echo ""
 
-      - name: 失败时输出容器日志
+      - name: 失败时输出容器日志（已脱敏）
         if: failure()
         run: |
+          mask() { sed -E 's/(password|passwd|token|secret|api[_-]?key)([=:][^[:space:]]*)/\1\2/Ig; s#://([^:@/]+):[^@/]+@#://\1:***@#g'; }
           echo "=== 后端日志 ==="
-          docker logs backend 2>&1 | tail -60 || true
+          docker logs backend 2>&1 | mask | tail -60 || true
           echo "=== 前端日志 ==="
-          docker logs frontend 2>&1 | tail -30 || true
+          docker logs frontend 2>&1 | mask | tail -30 || true
           echo "=== 数据库日志 ==="
-          docker logs toy-postgres 2>&1 | tail -30 || true
+          docker logs toy-postgres 2>&1 | mask | tail -30 || true
