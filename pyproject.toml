@@ -40,8 +40,6 @@ exclude = [
     ".venv",
     "node_modules",
     "data",
-    "finetune_data",
-    "finetune_output",
 ]
 
 [tool.ruff.lint]

@@ -36,7 +36,7 @@ def build_llm(
     """构造一个对话模型客户端。
 
     Args:
-        model: 模型名，默认取配置（qwen-plus；微调验证时传 ft-xxxx）。
+        model: 模型名，默认取配置（qwen-plus）。
         temperature: 采样温度，默认取配置（0.2，业务决策要稳定）。
         max_tokens: 单次输出上限，默认取配置（700）。
 

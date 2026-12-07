@@ -90,14 +90,13 @@
 │   │   └── runtime.py       流式/非流式跑一轮
 │   ├── rag/                 切块 / embedding / Milvus 与内存双实现 / 灌库 / 检索
 │   ├── eval/                8 个场景与断言、评估执行器
-│   ├── finetune/            合成数据 / 校验切分 / 提交 / 前后对比
 │   └── api/                 chat / products / kb / eval 四组路由
 ├── alembic/                 数据库迁移
 ├── kb/                      促销细则、退换货政策、会员制度（Markdown，虚构门店数据）
 ├── docs/                    需求 / 设计 / 开发三份课程文档的公开版
 ├── frontend/                Vue3 应用（5 个页面）+ Dockerfile + nginx.conf
 ├── scripts/                 seed / bootstrap / doctor / run_demo / ingest_kb
-├── tests/                   85 个用例（SQLite + 假模型，零网络零费用）
+├── tests/                   78 个用例（SQLite + 假模型，零网络零费用）
 ├── .github/workflows/ci.yml 四阶段流水线
 └── LICENSE                  MIT
 ```
@@ -153,13 +152,12 @@ uv run python scripts/run_demo.py --all     # 8 场景真实验收
 
 判定口径统一为"**顾客原话 + 程序侧工具记录**"，模型自述一律不信。
 
-## 7. 四个迭代方向的落地
+## 7. 三个迭代方向的落地
 
 | 迭代方向 | 实现 | 位置 |
 | --- | --- | --- |
 | RAG 接入促销细则（第 8 章） | Markdown 标题感知父子块切分 → `text-embedding-v3` → Milvus；新增 `retrieve_kb` 工具与知识问答 Agent，回答带 `[编号]` 引用 | `app/rag/`、`kb/` |
 | 多 Agent 分工（第 9 章） | 路由 Agent（规则优先 + LLM 兜底）分发到导购 / 知识问答 / 售后分流 / 闲聊；**计价审计 Agent** 给每次报价第二双眼睛 | `app/agent/graph.py` |
-| 微调话术风格（第 10 章） | 合成数据 → 合规校验与切分 → 百炼 SFT 提交 → 训练前后风格指标对比 | `app/finetune/` |
 | 记忆抽取升级（第 7 章） | 规则抽取（零成本）优先，未命中且像在陈述偏好时才用一次 LLM 结构化抽取；落库带 `source` 与 `confidence` | `app/agent/memory.py` |
 
 ## 8. 评估与验收（真实运行）
@@ -195,22 +193,7 @@ uv run python scripts/run_demo.py --all     # 8 场景真实验收
 - **数据库口令运行时随机生成**（`openssl rand -hex 16` + `::add-mask::`），仓库与 CI 日志里都不出现任何口令；
   失败时打印的容器日志会先做脱敏替换。
 
-## 10. 微调流水线
-
-```bash
-uv run python -m app.finetune.synth --per-seed 6     # 合成合规样本
-uv run python -m app.finetune.prepare                # 校验 + 去重 + 切分
-uv run python -m app.finetune.submit                 # dry-run，只打印计划
-uv run python -m app.finetune.submit --confirm --yes # 真实提交（产生费用）
-uv run python -m app.finetune.submit --status <job_id>
-uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
-```
-
-- 训练目标：把"120 字内、友好、纪律话术"训进模型，从而蒸馏掉大段系统提示词（训练样本用的是**精简版提示词**）；
-- 评估口径：同一批提示在短系统提示下分别打基座与微调模型，比较合规率（字数、emoji、金额、编造联系方式四项）；
-- 部署与停部署也封装成了命令（`--deploy` / `--undeploy`），实测记录见第 13 节。
-
-## 11. 踩坑记录（都是真实踩到的）
+## 10. 踩坑记录（都是真实踩到的）
 
 | 现象 | 根因 | 处理 |
 | --- | --- | --- |
@@ -221,11 +204,10 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 | 超库存后模型擅自改成 25 件再试 | 数量是顾客的决定权，模型不该改 | 工具层加数量守卫（与顾客原话不一致直接拒绝） |
 | 百炼 embedding 报 `contents is neither str nor list of str` | langchain 默认把文本转 token id 再发 | `check_embedding_ctx_length=False` |
 | MinIO / bitnami 镜像被镜像源 denied | 镜像源策略 | Milvus 改用内嵌 etcd + 本地存储，单容器即可 |
-| 微调报 `unsupported model qwen-turbo-lora` | 商用模型名已不支持微调 | 改用开源基座 `qwen3-8b`，且 `batch_size` 必须 ≥ 8 |
 | ruff 扫进 `.venv` | 仓库未 git init 时不应用 `.gitignore` | `pyproject.toml` 显式 exclude |
 | `uv.lock` 安装极慢 | 锁文件记的是 pythonhosted 绝对地址，镜像源覆盖不了 | CI 与 Dockerfile 里对工作区副本做前缀替换 |
 
-## 12. 安全基线
+## 11. 安全基线
 
 - **仓库不含任何凭据**：数据库口令、AI 平台 Key 全部通过环境变量注入；`app/config.py` 对连接串做必填与占位符校验，compose 用 `${POSTGRES_PASSWORD:?}` 强制要求。
 - **CI 不落口令**：测试与冒烟用的 PostgreSQL 口令在运行时随机生成（`openssl rand -hex 16`）并 `::add-mask::`，失败日志打印前做脱敏。
@@ -233,43 +215,10 @@ uv run python -m app.finetune.evaluate --candidate <ft-xxxx>
 - **历史已清理**：曾出现在早期提交里的演示口令、内部项目名与云端任务标识已通过 `git filter-repo` 从全部历史中清除，并用一个全新克隆复核为零命中。
 - **首次推送的门禁误报**：`gitleaks-action` 在仓库的首个 push 上会用根提交构造扫描区间（`root^..HEAD`），根提交没有父提交会报 `fatal: ambiguous argument` 并让步骤失败，日志里会同时出现 `no leaks found in partial scan`。这是 action 的已知行为而非真实泄露，再推一次（`before` 为真实提交）即恢复正常。
 
-## 13. 已知限制
+## 12. 已知限制
 
 1. 确认闸门基于正则，复杂语义否定（如"不用确认了直接发"）仍可能误判；
 2. 长期记忆只覆盖会员/年龄/预算/兴趣四类事实；
 3. 会话历史无压缩，超长会话会逼近上下文窗口（生产需滑动窗口 + 摘要）；
 4. 计价审计只能拦住"工具外金额"，拦不住"恰好等于某个商品单价"的错误数字；
 5. Milvus 用内嵌 etcd + 本地存储，适合单机；多副本部署需换回独立 etcd/MinIO。
-
-## 14. 微调实测
-
-本次真实提交的训练任务（2026-12-07）：
-
-| 项 | 值 |
-| --- | --- |
-| 任务 ID | `<ft-job-id>`（示例已脱敏） |
-| 基座模型 | `qwen3-8b`（开源基座；`qwen-turbo-lora` 等商用模型名已不支持微调） |
-| 训练数据 | 合成 90 条 → 去重后 80 条（train 72 / val 8） |
-| 超参 | `n_epochs=2`、`learning_rate=1e-4`、`batch_size=8`（百炼要求 ≥ 8） |
-| 计费 | 按 token，接口明确"不支持预估" |
-| 产出 | `output_cnt=2 / max_output_cnt=2`，`end_time=2026-12-07 01:10:55` |
-| 状态 | 平台侧仍显示 `RUNNING`；微调模型**尚未可调用** |
-
-如实说明两个卡点：
-
-1. **模型调用需要先部署**。直接用微调产物模型名（形如 `qwen3-8b-ft-<job-id>`）调兼容模式接口返回
-   `model_not_found`；而创建部署的接口要求必填 `plan`（部署套餐），
-   该字段的可选值接口未提供（`/api/v1/deployments/plans` 返回 404），需要从百炼控制台确认。
-2. 因此**训练前后的风格对比尚未跑出**。脚本已备好，拿到可调用模型名即可执行：
-
-```bash
-# 部署（plan 从控制台确认；部署按小时计费）
-uv run python -m app.finetune.submit --deploy <finetuned-model> --plan <plan>
-# 对比基座与微调模型的话术合规率
-uv run python -m app.finetune.evaluate --candidate <可调用模型名> --out finetune_data/eval.json
-# 验证完立刻停部署，避免持续计费
-uv run python -m app.finetune.submit --undeploy <deployment_id>
-```
-
-训练数据本身的质量是可验证的：`app.finetune.prepare` 的校验显示 80 条样本全部满足
-"≤120 字、无 emoji、不编造联系方式"，且金额只来自事实表。

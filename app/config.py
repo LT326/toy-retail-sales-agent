@@ -82,12 +82,6 @@ class Settings(BaseSettings):
     price_in_per_1k: float = 0.0008
     price_out_per_1k: float = 0.002
 
-    # ---------- 微调 ----------
-    # 实测：qwen-turbo-lora / qwen-plus 等商用模型名已不支持微调（400 或 403），
-    # 当前可微调的是开源基座（qwen3-8b、qwen2.5-7b-instruct）。
-    finetune_base_model: str = "qwen3-8b"
-    finetune_api_url: str = "https://dashscope.aliyuncs.com/api/v1/fine-tunes"
-
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
