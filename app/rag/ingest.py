@@ -70,12 +70,12 @@ def ingest_text(
         db.flush()
 
     records: list[dict] = []
-    for index, chunk in enumerate(chunks):
+    for index, part in enumerate(chunks):
         row = KbChunk(
             doc_id=doc.id,
             chunk_index=index,
-            parent_title=chunk["parent_title"],
-            content=chunk["content"],
+            parent_title=part["parent_title"],
+            content=part["content"],
         )
         db.add(row)
         db.flush()  # 拿到自增 id 作为 Milvus 主键
@@ -86,7 +86,7 @@ def ingest_text(
                 "vector": vectors[index],
                 "chunk_id": row.id,
                 "doc_title": title,
-                "content": chunk["content"],
+                "content": part["content"],
             }
         )
 

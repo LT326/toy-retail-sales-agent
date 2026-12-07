@@ -22,13 +22,15 @@
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.database import SessionLocal  # noqa: E402
 from app.models import Product, PromotionRule  # noqa: E402
 
-PRODUCTS = [
+# 值类型混杂（str/int/float/list），显式标成 Any，避免 mypy 把每个字段推断成 object
+PRODUCTS: list[dict[str, Any]] = [
     # ---------------- P001~P013：第 11 章原始数据 ----------------
     {
         "id": "P001", "name": "星橙积木·恐龙乐园", "category": "积木",
@@ -247,13 +249,13 @@ def seed(reset: bool = False) -> None:
             row.description = item["description"]
 
         for code, value, desc in RULES:
-            row = db.query(PromotionRule).filter(PromotionRule.code == code).first()
-            if row is None:
-                row = PromotionRule(code=code)
-                db.add(row)
-            row.value = value
-            row.description = desc
-            row.active = True
+            rule = db.query(PromotionRule).filter(PromotionRule.code == code).first()
+            if rule is None:
+                rule = PromotionRule(code=code)
+                db.add(rule)
+            rule.value = value
+            rule.description = desc
+            rule.active = True
 
         db.commit()
         print(f"[seed] 商品 {len(PRODUCTS)} 个、促销规则 {len(RULES)} 条已就绪")

@@ -45,9 +45,10 @@ def build_llm(
     """
     if _llm_factory is not None:
         return _llm_factory(model=model, temperature=temperature, max_tokens=max_tokens)
-    return ChatOpenAI(
+    return ChatOpenAI(  # type: ignore[call-arg]
         model=model or settings.chat_model,
-        api_key=settings.dashscope_api_key,
+        # 运行时接受明文 str；langchain 的类型标注要求 SecretStr，属标注与实现不一致
+        api_key=settings.dashscope_api_key,  # type: ignore[arg-type]
         base_url=settings.dashscope_base_url,
         temperature=settings.agent_temperature if temperature is None else temperature,
         max_tokens=max_tokens or settings.agent_max_tokens,
@@ -58,6 +59,22 @@ def build_llm(
         # 流式聚合时也能拿到 usage（成本核算必须用 API 返回值，禁止估算）
         stream_usage=True,
     )
+
+
+def text_of(message) -> str:
+    """取消息的文本内容。
+
+    content 的类型是 `str | list[str | dict]`（多模态内容块时是列表），
+    直接当字符串用会让 mypy 报错，这里统一收敛成 str。
+
+    Args:
+        message: 任意带 content 字段的消息对象。
+
+    Returns:
+        str: 文本内容；content 不是字符串时返回空串。
+    """
+    content = getattr(message, "content", "")
+    return content if isinstance(content, str) else ""
 
 
 def invoke_streaming(llm, messages: list[BaseMessage]) -> AIMessage:

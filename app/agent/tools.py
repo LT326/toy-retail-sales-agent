@@ -10,6 +10,7 @@
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -20,8 +21,10 @@ from app.domain.pricing import calc_price
 
 # ---------------------------------------------------------------------------
 # 工具注册表（交给模型看的"说明书"）
+# 显式标成 dict[str, Any]：每个工具的 parameters 结构各不相同，
+# 不标的话 mypy 会把 t["function"] 推断成 Collection[str]，再取 ["name"] 就报错
 # ---------------------------------------------------------------------------
-TOOLS_SPEC = [
+TOOLS_SPEC: list[dict[str, Any]] = [
     {"type": "function", "function": {
         "name": "search_products",
         "description": "按关键词、适用年龄、价格上限检索商品目录，返回命中的商品摘要列表"

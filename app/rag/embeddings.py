@@ -27,7 +27,8 @@ def get_embeddings() -> OpenAIEmbeddings:
     """
     return OpenAIEmbeddings(
         model=settings.embedding_model,
-        api_key=settings.dashscope_api_key,
+        # 运行时接受明文 str；langchain 的类型标注要求 SecretStr
+        api_key=settings.dashscope_api_key,  # type: ignore[arg-type]
         base_url=settings.dashscope_base_url,
         dimensions=settings.embedding_dim,
         chunk_size=EMBED_BATCH,

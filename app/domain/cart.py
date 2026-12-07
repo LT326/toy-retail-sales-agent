@@ -101,6 +101,8 @@ def add_to_cart(db: Session, user_id: str, name: str, qty: int = 1) -> dict:
         return {"error": f"数量非法：{qty}"}
 
     cart = get_open_cart(db, user_id)
+    # create=True 时必定返回购物车；这里只是给类型检查一个收敛点
+    assert cart is not None, "get_open_cart(create=True) 应始终返回购物车"
     item = (
         db.query(CartItem)
         .filter(CartItem.cart_id == cart.id, CartItem.product_id == product.id)

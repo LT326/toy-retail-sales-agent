@@ -20,12 +20,24 @@ import json
 import logging
 import re
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.graph import END, START, StateGraph
 
 from app.agent import audit as audit_mod
 from app.agent import memory, truthfulness
-from app.agent.llm import build_llm, invoke_streaming, merge_usage, usage_of
+from app.agent.llm import (
+    build_llm,
+    invoke_streaming,
+    merge_usage,
+    text_of,
+    usage_of,
+)
 from app.agent.prompts import (
     AFTERSALES_REPLY,
     AUDIT_PROMPT,
@@ -147,7 +159,7 @@ def _last_ai_content(state: AgentState) -> str:
     """取最近一条 AI 消息的文本内容。"""
     for msg in reversed(state.get("messages") or []):
         if isinstance(msg, AIMessage):
-            return (msg.content or "").strip()
+            return text_of(msg).strip()
     return ""
 
 
@@ -198,7 +210,7 @@ def prepare(state: AgentState, config=None) -> dict:
     last_user = ""
     for msg in reversed(state.get("messages") or []):
         if isinstance(msg, HumanMessage):
-            last_user = msg.content or ""
+            last_user = text_of(msg)
             break
 
     prefs: dict = {}
@@ -240,7 +252,7 @@ def router(state: AgentState, config=None) -> dict:
                     ]
                 )
                 usage = merge_usage(usage, usage_of(resp))
-                raw = (resp.content or "").strip()
+                raw = text_of(resp).strip()
                 raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
                 parsed = json.loads(raw)
                 candidate = parsed.get("intent")
@@ -260,7 +272,9 @@ def router(state: AgentState, config=None) -> dict:
 def shop_llm(state: AgentState, config=None) -> dict:
     """导购 Agent：绑定全部工具，由模型决定调哪个。"""
     llm = build_llm().bind_tools(TOOLS_SPEC)
-    messages = [SystemMessage(content=build_shop_prompt(state.get("prefs") or {}))]
+    messages: list[BaseMessage] = [
+        SystemMessage(content=build_shop_prompt(state.get("prefs") or {}))
+    ]
     messages += list(state.get("messages") or [])
     ai = invoke_streaming(llm, messages)
     return {
@@ -346,7 +360,7 @@ def kb_llm(state: AgentState, config=None) -> dict:
     """知识问答 Agent：只允许用检索工具。"""
     specs = [t for t in TOOLS_SPEC if t["function"]["name"] in KB_TOOL_NAMES]
     llm = build_llm().bind_tools(specs)
-    messages = [SystemMessage(content=KB_PROMPT)]
+    messages: list[BaseMessage] = [SystemMessage(content=KB_PROMPT)]
     messages += list(state.get("messages") or [])
     ai = invoke_streaming(llm, messages)
     return {
@@ -455,7 +469,7 @@ def price_audit(state: AgentState, config=None) -> dict:
             llm, [SystemMessage(content=AUDIT_PROMPT), HumanMessage(content=prompt)]
         )
         usage = merge_usage(usage, usage_of(ai))
-        rewritten = (ai.content or "").strip()
+        rewritten = text_of(ai).strip()
         recheck = audit_mod.audit(rewritten, records, extra_allowed=extra_allowed)
         if rewritten and recheck["passed"]:
             return {"messages": [AIMessage(content=rewritten)], "usage": usage,

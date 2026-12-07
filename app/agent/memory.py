@@ -14,7 +14,7 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.agent.llm import build_llm
+from app.agent.llm import build_llm, text_of
 from app.agent.prompts import MEMORY_EXTRACT_PROMPT
 from app.config import settings
 from app.models import UserPreference
@@ -83,7 +83,7 @@ def llm_extract(text: str) -> dict:
                 {"role": "user", "content": text},
             ]
         )
-        raw = (resp.content or "").strip()
+        raw = text_of(resp).strip()
         # 容忍模型把 JSON 包在 ```json 里
         raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
         data = json.loads(raw)

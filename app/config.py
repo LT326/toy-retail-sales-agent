@@ -86,7 +86,9 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """返回单例配置（lru_cache 保证整个进程只解析一次 .env）。"""
-    return Settings()
+    # database_url / checkpoint_database_url 故意不给默认值，由 .env 或环境变量注入；
+    # pydantic-settings 在运行时填充，mypy 看不到这一点
+    return Settings()  # type: ignore[call-arg]
 
 
 settings = get_settings()
