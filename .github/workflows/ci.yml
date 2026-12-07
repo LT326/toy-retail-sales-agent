@@ -43,7 +43,9 @@ jobs:
           config: p/python
 
       - name: 安装 uv
-        uses: astral-sh/setup-uv@v10
+        # setup-uv 没有 v10 这种浮动主版本标签（只有 v10.4.2 这类精确标签），
+        # 写 @v10 会在解析 action 时直接失败，所以钉到精确版本
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -89,7 +91,7 @@ jobs:
           done
 
       - name: 安装 uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
